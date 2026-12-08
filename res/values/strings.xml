@@ -192,6 +192,8 @@
     <string name="hardware_keys_action_menu">Open/close menu</string>
     <string name="hardware_keys_action_app_switch">Recent apps switcher</string>
     <string name="hardware_keys_action_search">Search assistant</string>
+    <string name="hardware_keys_action_circle_to_search">Circle to Search (may require MiCTS with root module)</string>
+    <string name="hardware_keys_action_circle_to_search_unavailable">Circle to Search unavailable</string>
     <string name="hardware_keys_action_voice_search">Voice search</string>
     <string name="hardware_keys_action_in_app_search">In-app search</string>
     <string name="hardware_keys_action_launch_camera">Launch camera</string>

@@ -6,6 +6,8 @@
 
 package org.lineageos.lineageparts.input;
 
+import static android.app.contextualsearch.ContextualSearchManager.FEATURE_CONTEXTUAL_SEARCH;
+import static android.provider.Settings.Secure.BUTTON_ACTION_CIRCLE_TO_SEARCH;
 import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_2BUTTON_OVERLAY;
 import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_3BUTTON_OVERLAY;
 import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_GESTURAL_OVERLAY;
@@ -26,6 +28,7 @@ import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.os.UserHandle;
 import android.provider.Settings;
+import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.Log;
 import android.view.Display;
@@ -113,6 +116,9 @@ public class ButtonSettings extends SettingsPreferenceFragment
     private static final String CATEGORY_NAVBAR = "navigation_bar_category";
     private static final String CATEGORY_EXTRAS = "extras_category";
 
+    private final ArrayMap<ListPreference, String> mButtonActionSettings = new ArrayMap<>();
+    private boolean mSupportsContextualSearch;
+
     private ListPreference mBackLongPressAction;
     private ListPreference mHomeLongPressAction;
     private ListPreference mHomeDoubleTapAction;
@@ -157,6 +163,8 @@ public class ButtonSettings extends SettingsPreferenceFragment
         final Resources res = getResources();
         final ContentResolver resolver = requireActivity().getContentResolver();
         final PreferenceScreen prefScreen = getPreferenceScreen();
+        mSupportsContextualSearch = requireContext().getPackageManager()
+                .hasSystemFeature(FEATURE_CONTEXTUAL_SEARCH);
 
         final boolean hasPowerKey = DeviceUtils.hasPowerKey();
         final boolean hasHomeKey = DeviceUtils.hasHomeKey(getActivity());
@@ -231,20 +239,20 @@ public class ButtonSettings extends SettingsPreferenceFragment
                 Action.NOTHING);
 
         // Navigation bar back long press
-        mNavigationBackLongPressAction = initList(KEY_NAVIGATION_BACK_LONG_PRESS,
-                backLongPressAction);
+        mNavigationBackLongPressAction = initButtonAction(KEY_NAVIGATION_BACK_LONG_PRESS,
+                LineageSettings.System.KEY_BACK_LONG_PRESS_ACTION, backLongPressAction);
 
         // Navigation bar home long press
-        mNavigationHomeLongPressAction = initList(KEY_NAVIGATION_HOME_LONG_PRESS,
-                homeLongPressAction);
+        mNavigationHomeLongPressAction = initButtonAction(KEY_NAVIGATION_HOME_LONG_PRESS,
+                LineageSettings.System.KEY_HOME_LONG_PRESS_ACTION, homeLongPressAction);
 
         // Navigation bar home double tap
-        mNavigationHomeDoubleTapAction = initList(KEY_NAVIGATION_HOME_DOUBLE_TAP,
-                homeDoubleTapAction);
+        mNavigationHomeDoubleTapAction = initButtonAction(KEY_NAVIGATION_HOME_DOUBLE_TAP,
+                LineageSettings.System.KEY_HOME_DOUBLE_TAP_ACTION, homeDoubleTapAction);
 
         // Navigation bar app switch long press
-        mNavigationAppSwitchLongPressAction = initList(KEY_NAVIGATION_APP_SWITCH_LONG_PRESS,
-                appSwitchLongPressAction);
+        mNavigationAppSwitchLongPressAction = initButtonAction(KEY_NAVIGATION_APP_SWITCH_LONG_PRESS,
+                LineageSettings.System.KEY_APP_SWITCH_LONG_PRESS_ACTION, appSwitchLongPressAction);
 
         // Edge long swipe gesture
         mEdgeLongSwipeAction = initList(KEY_EDGE_LONG_SWIPE, edgeLongSwipeAction);
@@ -284,8 +292,10 @@ public class ButtonSettings extends SettingsPreferenceFragment
                 mHomeAnswerCall = null;
             }
 
-            mHomeLongPressAction = initList(KEY_HOME_LONG_PRESS, homeLongPressAction);
-            mHomeDoubleTapAction = initList(KEY_HOME_DOUBLE_TAP, homeDoubleTapAction);
+            mHomeLongPressAction = initButtonAction(KEY_HOME_LONG_PRESS,
+                    Settings.Secure.HARDWARE_HOME_LONG_PRESS_ACTION, homeLongPressAction);
+            mHomeDoubleTapAction = initButtonAction(KEY_HOME_DOUBLE_TAP,
+                    LineageSettings.System.KEY_HOME_DOUBLE_TAP_ACTION, homeDoubleTapAction);
             if (mDisableNavigationKeys.isChecked()) {
                 mHomeLongPressAction.setEnabled(false);
                 mHomeDoubleTapAction.setEnabled(false);
@@ -301,7 +311,8 @@ public class ButtonSettings extends SettingsPreferenceFragment
                 backCategory.removePreference(findPreference(KEY_BACK_WAKE_SCREEN));
             }
 
-            mBackLongPressAction = initList(KEY_BACK_LONG_PRESS, backLongPressAction);
+            mBackLongPressAction = initButtonAction(KEY_BACK_LONG_PRESS,
+                    LineageSettings.System.KEY_BACK_LONG_PRESS_ACTION, backLongPressAction);
             if (mDisableNavigationKeys.isChecked()) {
                 mBackLongPressAction.setEnabled(false);
             }
@@ -318,12 +329,14 @@ public class ButtonSettings extends SettingsPreferenceFragment
 
             Action pressAction = Action.fromSettings(resolver,
                     LineageSettings.System.KEY_MENU_ACTION, Action.MENU);
-            mMenuPressAction = initList(KEY_MENU_PRESS, pressAction);
+            mMenuPressAction = initButtonAction(KEY_MENU_PRESS,
+                    LineageSettings.System.KEY_MENU_ACTION, pressAction);
 
             Action longPressAction = Action.fromSettings(resolver,
                         LineageSettings.System.KEY_MENU_LONG_PRESS_ACTION,
                         hasAssistKey ? Action.NOTHING : Action.APP_SWITCH);
-            mMenuLongPressAction = initList(KEY_MENU_LONG_PRESS, longPressAction);
+            mMenuLongPressAction = initButtonAction(KEY_MENU_LONG_PRESS,
+                    LineageSettings.System.KEY_MENU_LONG_PRESS_ACTION, longPressAction);
 
         }
         if (!hasMenuKey || menuCategory.getPreferenceCount() == 0) {
@@ -337,11 +350,13 @@ public class ButtonSettings extends SettingsPreferenceFragment
 
             Action pressAction = Action.fromSettings(resolver,
                     LineageSettings.System.KEY_ASSIST_ACTION, Action.SEARCH);
-            mAssistPressAction = initList(KEY_ASSIST_PRESS, pressAction);
+            mAssistPressAction = initButtonAction(KEY_ASSIST_PRESS,
+                    LineageSettings.System.KEY_ASSIST_ACTION, pressAction);
 
             Action longPressAction = Action.fromSettings(resolver,
                     LineageSettings.System.KEY_ASSIST_LONG_PRESS_ACTION, Action.VOICE_SEARCH);
-            mAssistLongPressAction = initList(KEY_ASSIST_LONG_PRESS, longPressAction);
+            mAssistLongPressAction = initButtonAction(KEY_ASSIST_LONG_PRESS,
+                    LineageSettings.System.KEY_ASSIST_LONG_PRESS_ACTION, longPressAction);
 
         }
         if (!hasAssistKey || assistCategory.getPreferenceCount() == 0) {
@@ -355,10 +370,11 @@ public class ButtonSettings extends SettingsPreferenceFragment
 
             Action pressAction = Action.fromSettings(resolver,
                     LineageSettings.System.KEY_APP_SWITCH_ACTION, Action.APP_SWITCH);
-            mAppSwitchPressAction = initList(KEY_APP_SWITCH_PRESS, pressAction);
+            mAppSwitchPressAction = initButtonAction(KEY_APP_SWITCH_PRESS,
+                    LineageSettings.System.KEY_APP_SWITCH_ACTION, pressAction);
 
-            mAppSwitchLongPressAction = initList(KEY_APP_SWITCH_LONG_PRESS,
-                    appSwitchLongPressAction);
+            mAppSwitchLongPressAction = initButtonAction(KEY_APP_SWITCH_LONG_PRESS,
+                    LineageSettings.System.KEY_APP_SWITCH_LONG_PRESS_ACTION, appSwitchLongPressAction);
 
         }
         if (!hasAppSwitchKey || appSwitchCategory.getPreferenceCount() == 0) {
@@ -486,54 +502,20 @@ public class ButtonSettings extends SettingsPreferenceFragment
         String[] actionEntries = entries.toArray(new String[0]);
         String[] actionValues = values.toArray(new String[0]);
 
-        if (hasBackKey) {
-            mBackLongPressAction.setEntries(actionEntries);
-            mBackLongPressAction.setEntryValues(actionValues);
+        if (mSupportsContextualSearch) {
+            entries.add(res.getString(R.string.hardware_keys_action_circle_to_search));
+            values.add(Integer.toString(BUTTON_ACTION_CIRCLE_TO_SEARCH));
         }
-
-        if (hasHomeKey) {
-            mHomeLongPressAction.setEntries(actionEntries);
-            mHomeLongPressAction.setEntryValues(actionValues);
-
-            mHomeDoubleTapAction.setEntries(actionEntries);
-            mHomeDoubleTapAction.setEntryValues(actionValues);
+        final String[] buttonEntries = entries.toArray(new String[0]);
+        final String[] buttonValues = values.toArray(new String[0]);
+        for (ListPreference preference : mButtonActionSettings.keySet()) {
+            preference.setEntries(buttonEntries);
+            preference.setEntryValues(buttonValues);
+            preference.setSummary(!mSupportsContextualSearch
+                    && Integer.toString(BUTTON_ACTION_CIRCLE_TO_SEARCH).equals(preference.getValue())
+                    ? res.getString(R.string.hardware_keys_action_circle_to_search_unavailable)
+                    : preference.getEntry());
         }
-
-        if (hasMenuKey) {
-            mMenuPressAction.setEntries(actionEntries);
-            mMenuPressAction.setEntryValues(actionValues);
-
-            mMenuLongPressAction.setEntries(actionEntries);
-            mMenuLongPressAction.setEntryValues(actionValues);
-        }
-
-        if (hasAssistKey) {
-            mAssistPressAction.setEntries(actionEntries);
-            mAssistPressAction.setEntryValues(actionValues);
-
-            mAssistLongPressAction.setEntries(actionEntries);
-            mAssistLongPressAction.setEntryValues(actionValues);
-        }
-
-        if (hasAppSwitchKey) {
-            mAppSwitchPressAction.setEntries(actionEntries);
-            mAppSwitchPressAction.setEntryValues(actionValues);
-
-            mAppSwitchLongPressAction.setEntries(actionEntries);
-            mAppSwitchLongPressAction.setEntryValues(actionValues);
-        }
-
-        mNavigationBackLongPressAction.setEntries(actionEntries);
-        mNavigationBackLongPressAction.setEntryValues(actionValues);
-
-        mNavigationHomeLongPressAction.setEntries(actionEntries);
-        mNavigationHomeLongPressAction.setEntryValues(actionValues);
-
-        mNavigationHomeDoubleTapAction.setEntries(actionEntries);
-        mNavigationHomeDoubleTapAction.setEntryValues(actionValues);
-
-        mNavigationAppSwitchLongPressAction.setEntries(actionEntries);
-        mNavigationAppSwitchLongPressAction.setEntryValues(actionValues);
 
         mEdgeLongSwipeAction.setEntries(actionEntries);
         mEdgeLongSwipeAction.setEntryValues(actionValues);
@@ -577,6 +559,67 @@ public class ButtonSettings extends SettingsPreferenceFragment
         return list;
     }
 
+    private ListPreference initButtonAction(String preferenceKey, String setting,
+            Action legacyAction) {
+        final boolean physicalHome = Settings.Secure.HARDWARE_HOME_LONG_PRESS_ACTION.equals(setting);
+        final int previousValue = legacyAction.ordinal();
+        final int savedValue = Settings.Secure.getInt(getContentResolver(),
+                buttonActionSetting(setting), previousValue);
+        final boolean validPhysicalHome = physicalHome
+                && savedValue >= 0 && savedValue < Action.values().length;
+        final int value = savedValue == BUTTON_ACTION_CIRCLE_TO_SEARCH || validPhysicalHome
+                ? savedValue : previousValue;
+        final ListPreference preference = initList(preferenceKey, value);
+        mButtonActionSettings.put(preference, setting);
+        return preference;
+    }
+
+    private static String buttonActionSetting(String setting) {
+        return Settings.Secure.HARDWARE_HOME_LONG_PRESS_ACTION.equals(setting) ? setting
+                : Settings.Secure.BUTTON_ACTION_OVERRIDE_PREFIX + setting;
+    }
+
+    private boolean handleButtonActionChange(ListPreference preference, String value,
+            String setting) {
+        final int index = preference.findIndexOfValue(value);
+        if (index < 0) {
+            return false;
+        }
+        final int action = Integer.parseInt(value);
+        final ContentResolver resolver = getContentResolver();
+        final String secureSetting = buttonActionSetting(setting);
+        if (action == BUTTON_ACTION_CIRCLE_TO_SEARCH) {
+            // Choosing this action also enables the system shortcut, even with the navbar hidden.
+            if (!Settings.Secure.putInt(resolver, Settings.Secure.SEARCH_ALL_ENTRYPOINTS_ENABLED, 1)
+                    || !Settings.Secure.putInt(resolver, secureSetting, action)) {
+                return false;
+            }
+        } else if (Settings.Secure.HARDWARE_HOME_LONG_PRESS_ACTION.equals(setting)) {
+            if (!Settings.Secure.putInt(resolver, secureSetting, action)) {
+                return false;
+            }
+        } else {
+            if (!LineageSettings.System.putInt(resolver, setting, action)) {
+                return false;
+            }
+            if (Settings.Secure.getInt(resolver, secureSetting, action)
+                    == BUTTON_ACTION_CIRCLE_TO_SEARCH
+                    && !Settings.Secure.putString(resolver, secureSetting, null)) {
+                return false;
+            }
+        }
+
+        for (ListPreference other : mButtonActionSettings.keySet()) {
+            if (setting.equals(mButtonActionSettings.get(other))) {
+                if (other != preference) {
+                    other.setValue(value);
+                }
+                other.setSummary(preference.getEntries()[index]);
+            }
+        }
+        return true;
+    }
+
     private void handleListChange(ListPreference pref, Object newValue, String setting) {
         String value = (String) newValue;
         int index = pref.findIndexOfValue(value);
@@ -593,47 +636,12 @@ public class ButtonSettings extends SettingsPreferenceFragment
 
     @Override
     public boolean onPreferenceChange(Preference preference, Object newValue) {
-        if (preference == mBackLongPressAction ||
-                preference == mNavigationBackLongPressAction) {
-            handleListChange((ListPreference) preference, newValue,
-                    LineageSettings.System.KEY_BACK_LONG_PRESS_ACTION);
-            return true;
-        } else if (preference == mHomeLongPressAction ||
-                preference == mNavigationHomeLongPressAction) {
-            handleListChange((ListPreference) preference, newValue,
-                    LineageSettings.System.KEY_HOME_LONG_PRESS_ACTION);
-            return true;
-        } else if (preference == mHomeDoubleTapAction ||
-                preference == mNavigationHomeDoubleTapAction) {
-            handleListChange((ListPreference) preference, newValue,
-                    LineageSettings.System.KEY_HOME_DOUBLE_TAP_ACTION);
-            return true;
-        } else if (preference == mMenuPressAction) {
-            handleListChange(mMenuPressAction, newValue,
-                    LineageSettings.System.KEY_MENU_ACTION);
-            return true;
-        } else if (preference == mMenuLongPressAction) {
-            handleListChange(mMenuLongPressAction, newValue,
-                    LineageSettings.System.KEY_MENU_LONG_PRESS_ACTION);
-            return true;
-        } else if (preference == mAssistPressAction) {
-            handleListChange(mAssistPressAction, newValue,
-                    LineageSettings.System.KEY_ASSIST_ACTION);
-            return true;
-        } else if (preference == mAssistLongPressAction) {
-            handleListChange(mAssistLongPressAction, newValue,
-                    LineageSettings.System.KEY_ASSIST_LONG_PRESS_ACTION);
-            return true;
-        } else if (preference == mAppSwitchPressAction) {
-            handleListChange(mAppSwitchPressAction, newValue,
-                    LineageSettings.System.KEY_APP_SWITCH_ACTION);
-            return true;
-        } else if (preference == mAppSwitchLongPressAction ||
-                preference == mNavigationAppSwitchLongPressAction) {
-            handleListChange((ListPreference) preference, newValue,
-                    LineageSettings.System.KEY_APP_SWITCH_LONG_PRESS_ACTION);
-            return true;
-        } else if (preference == mVolumeKeyCursorControl) {
+        final String buttonSetting = mButtonActionSettings.get(preference);
+        if (buttonSetting != null) {
+            return handleButtonActionChange((ListPreference) preference, (String) newValue,
+                    buttonSetting);
+        }
+        if (preference == mVolumeKeyCursorControl) {
             handleSystemListChange(mVolumeKeyCursorControl, newValue,
                     Settings.System.VOLUME_KEY_CURSOR_CONTROL);
             return true;
