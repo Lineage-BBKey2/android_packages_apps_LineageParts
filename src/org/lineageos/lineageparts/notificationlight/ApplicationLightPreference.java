@@ -167,6 +167,9 @@ public class ApplicationLightPreference extends CustomDialogPreference<LightSett
 
     @Override
     protected boolean onDismissDialog(LightSettingsDialog dialog, int which) {
+        if (which == DialogInterface.BUTTON_POSITIVE) {
+            dialog.commitHexColor();
+        }
         if (which == DialogInterface.BUTTON_NEUTRAL) {
             // Reset to previously supplied defaults
             mDialog.setColor(mDefaultColorValue);

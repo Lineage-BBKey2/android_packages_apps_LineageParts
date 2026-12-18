@@ -19,39 +19,90 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" >
 
-        <org.lineageos.lineageparts.notificationlight.ColorPickerView
-            android:id="@+id/color_picker_view"
+        <org.lineageos.lineageparts.notificationlight.PulseColorPickerLayout
+            android:id="@+id/color_picker_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_centerHorizontal="true"
             android:layout_marginStart="10dp"
-            android:layout_marginEnd="10dp" />
+            android:layout_marginEnd="10dp"
+            android:clipChildren="false">
+
+            <org.lineageos.lineageparts.notificationlight.ColorPickerView
+                android:id="@+id/color_picker_view"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <LinearLayout
+                android:id="@+id/pulse_color_footer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:layoutDirection="ltr"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1">
+
+                    <TextView
+                        android:id="@+id/pulse_color_presets_legend"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="end|center_vertical"
+                        android:minHeight="24dp"
+                        android:gravity="end|center_vertical"
+                        android:drawablePadding="8dp"
+                        android:text="@string/smoothest_pulsing_colors"
+                        android:textAppearance="?android:attr/textAppearanceSmall" />
+                </FrameLayout>
+            </LinearLayout>
+        </org.lineageos.lineageparts.notificationlight.PulseColorPickerLayout>
 
         <LinearLayout
             android:id="@+id/color_panel_view"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_alignStart="@id/color_picker_view"
-            android:layout_alignEnd="@id/color_picker_view"
-            android:layout_below="@id/color_picker_view"
+            android:layout_height="wrap_content"
+            android:layout_alignStart="@id/color_picker_layout"
+            android:layout_alignEnd="@id/color_picker_layout"
+            android:layout_below="@id/color_picker_layout"
             android:layout_marginBottom="4dp"
             android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal" >
 
             <EditText
                 android:id="@+id/hex_color_input"
                 android:layout_width="0px"
+                android:layout_height="wrap_content"
+                android:layout_weight="0.5"
+                android:minHeight="40dp"
+                android:gravity="start|center_vertical"
+                android:singleLine="true"
+                android:scrollbars="none"
                 android:maxLength="6"
                 android:digits="0123456789ABCDEFabcdef"
                 android:inputType="textNoSuggestions"
-                android:layout_height="match_parent"
-                android:layout_weight="0.5" />
+                android:imeOptions="actionDone" />
 
             <org.lineageos.lineageparts.notificationlight.ColorPanelView
                 android:id="@+id/color_panel"
                 android:layout_width="0px"
-                android:layout_height="match_parent"
+                android:layout_height="40dp"
                 android:layout_weight="0.5" />
+
+            <CheckBox
+                android:id="@+id/smoother_pulse_colors"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="2"
+                android:minHeight="48dp"
+                android:text="@string/smoother_pulse_colors"
+                android:textAppearance="?android:attr/textAppearanceSmall"
+                android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout

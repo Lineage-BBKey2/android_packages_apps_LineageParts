@@ -36,8 +36,10 @@ public class ColorPickerView extends View {
 
     public interface OnColorChangedListener {
         void onColorChanged(int color);
+        void onHueDragPreview(int color);
     }
 
+    private static final int NO_PANEL = -1;
     private final static int PANEL_SAT_VAL = 0;
     private final static int PANEL_HUE = 1;
     private final static int PANEL_ALPHA = 2;
@@ -45,7 +47,7 @@ public class ColorPickerView extends View {
     /**
      * The width in pixels of the border surrounding all color panels.
      */
-    private final static float BORDER_WIDTH_PX = 1;
+    static final float BORDER_WIDTH_PX = 1;
 
     /**
      * The width in dp of the hue panel.
@@ -93,10 +95,16 @@ public class ColorPickerView extends View {
     private float mHue = 360f;
     private float mSat = 0f;
     private float mVal = 0f;
+    private float mRequestedHue = mHue;
+    private float mRequestedSat;
+    private float mRequestedVal;
+    private int mSelectedColor = Color.BLACK;
+    private boolean mSmootherPulseColors;
+    private final PulseColorSnap mPulseColorSnap = new PulseColorSnap();
 
     private final static String ALPHA_SLIDER_TEXT = "Alpha";
     private final static int SLIDER_TRACKER_COLOR = 0xff1c1c1c;
-    private final static int BORDER_COLOR = 0xff6E6E6E;
+    static final int BORDER_COLOR = 0xff6E6E6E;
     private boolean mShowAlphaPanel = false;
 
     /*
@@ -122,7 +130,8 @@ public class ColorPickerView extends View {
 
     private AlphaPatternDrawable mAlphaPattern;
 
-    private Point mStartTouchPoint = null;
+    private int mTouchPanel = NO_PANEL;
+    private int mPresetGutterWidth;
 
     public ColorPickerView(Context context) {
         this(context, null);
@@ -422,6 +431,7 @@ public class ColorPickerView extends View {
         if (event.getAction() == MotionEvent.ACTION_MOVE) {
             switch (mLastTouchedPanel) {
                 case PANEL_SAT_VAL:
+                    restoreRequestedColor();
                     float sat,
                     val;
                     sat = mSat + x / 50f;
@@ -442,6 +452,7 @@ public class ColorPickerView extends View {
                     update = true;
                     break;
                 case PANEL_HUE:
+                    restoreRequestedColor();
                     float hue = mHue - y * 10f;
                     if (hue < 0f) {
                         hue = 0f;
@@ -467,12 +478,7 @@ public class ColorPickerView extends View {
         }
 
         if (update) {
-            if (mListener != null) {
-                mListener.onColorChanged(Color.HSVToColor(mAlpha, new float[] {
-                        mHue, mSat, mVal
-                }));
-            }
-            invalidate();
+            updateSelection(mLastTouchedPanel == PANEL_HUE, false);
             return true;
         }
         return super.onTrackballEvent(event);
@@ -480,62 +486,126 @@ public class ColorPickerView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        boolean update = false;
-
-        switch (event.getAction()) {
+        final int action = event.getActionMasked();
+        switch (action) {
             case MotionEvent.ACTION_DOWN:
-                mStartTouchPoint = new Point((int) event.getX(), (int) event.getY());
-                update = moveTrackersIfNeeded(event);
+                mTouchPanel = getTouchPanel(event.getX(), event.getY());
+                if (mTouchPanel == NO_PANEL) {
+                    return super.onTouchEvent(event);
+                }
+                requestFocus();
+                getParent().requestDisallowInterceptTouchEvent(true);
+                mPulseColorSnap.reset();
+                rememberRequestedColor();
+                mLastTouchedPanel = mTouchPanel;
                 break;
             case MotionEvent.ACTION_MOVE:
-                update = moveTrackersIfNeeded(event);
-                break;
             case MotionEvent.ACTION_UP:
-                mStartTouchPoint = null;
-                update = moveTrackersIfNeeded(event);
+                if (mTouchPanel == NO_PANEL) {
+                    return super.onTouchEvent(event);
+                }
                 break;
+            case MotionEvent.ACTION_CANCEL:
+                if (mTouchPanel == NO_PANEL) {
+                    return super.onTouchEvent(event);
+                }
+                if (mSmootherPulseColors && mTouchPanel == PANEL_HUE) {
+                    setColor(mSelectedColor, true);
+                }
+                finishTouch();
+                return true;
+            default:
+                return mTouchPanel != NO_PANEL || super.onTouchEvent(event);
         }
 
-        if (update) {
-            requestFocus();
-            if (mListener != null) {
-                mListener.onColorChanged(Color.HSVToColor(mAlpha, new float[] {
-                        mHue, mSat, mVal
-                }));
-            }
-            invalidate();
-            return true;
+        moveTrackers(event.getX(), event.getY());
+        updateSelection(mTouchPanel == PANEL_HUE, action != MotionEvent.ACTION_UP);
+        if (action == MotionEvent.ACTION_UP) {
+            finishTouch();
         }
-
-        return super.onTouchEvent(event);
+        return true;
     }
 
-    private boolean moveTrackersIfNeeded(MotionEvent event) {
-
-        if (mStartTouchPoint == null)
-            return false;
-
-        boolean update = false;
-        int startX = mStartTouchPoint.x;
-        int startY = mStartTouchPoint.y;
-
-        if (mHueRect.contains(startX, startY)) {
-            mLastTouchedPanel = PANEL_HUE;
-            mHue = pointToHue(event.getY());
-            update = true;
-        } else if (mSatValRect.contains(startX, startY)) {
-            mLastTouchedPanel = PANEL_SAT_VAL;
-            float[] result = pointToSatVal(event.getX(), event.getY());
-            mSat = result[0];
-            mVal = result[1];
-            update = true;
-        } else if (mAlphaRect != null && mAlphaRect.contains(startX, startY)) {
-            mLastTouchedPanel = PANEL_ALPHA;
-            mAlpha = pointToAlpha((int) event.getX());
-            update = true;
+    private int getTouchPanel(float x, float y) {
+        if (mHueRect.contains(x, y)) {
+            return PANEL_HUE;
         }
+        if (mSatValRect.contains(x, y)) {
+            return PANEL_SAT_VAL;
+        }
+        if (mShowAlphaPanel && mAlphaRect != null && mAlphaRect.contains(x, y)) {
+            return PANEL_ALPHA;
+        }
+        return NO_PANEL;
+    }
 
-        return update;
+    private void finishTouch() {
+        mTouchPanel = NO_PANEL;
+        getParent().requestDisallowInterceptTouchEvent(false);
+    }
+
+    private void moveTrackers(float x, float y) {
+        switch (mTouchPanel) {
+            case PANEL_HUE:
+                restoreRequestedColor();
+                mHue = pointToHue(y);
+                break;
+            case PANEL_SAT_VAL:
+                restoreRequestedColor();
+                final float[] result = pointToSatVal(x, y);
+                mSat = result[0];
+                mVal = result[1];
+                break;
+            case PANEL_ALPHA:
+                mAlpha = pointToAlpha((int) x);
+                break;
+        }
+    }
+
+    private void rememberRequestedColor() {
+        mRequestedHue = mHue;
+        mRequestedSat = mSat;
+        mRequestedVal = mVal;
+    }
+
+    private void restoreRequestedColor() {
+        if (mSmootherPulseColors) {
+            mHue = mRequestedHue;
+            mSat = mRequestedSat;
+            mVal = mRequestedVal;
+        }
+    }
+
+    private void updateSelection(boolean fromHuePanel, boolean dragging) {
+        rememberRequestedColor();
+        final int requested = Color.HSVToColor(mAlpha, new float[] {mHue, mSat, mVal});
+        if (mSmootherPulseColors && fromHuePanel && dragging) {
+            if (mListener != null) {
+                mListener.onHueDragPreview(requested);
+            }
+            invalidate();
+            return;
+        }
+        mSelectedColor = requested;
+        if (mSmootherPulseColors) {
+            if (fromHuePanel) {
+                if (!PulseColorSnap.isEligible(requested)) {
+                    // A fully saturated color has a zero channel at any hue and value.
+                    mSat = 1f;
+                    mSelectedColor = Color.HSVToColor(mAlpha, new float[] {mHue, mSat, mVal});
+                    rememberRequestedColor();
+                }
+            } else {
+                mSelectedColor = mPulseColorSnap.snap(requested);
+                if (mSelectedColor != requested) {
+                    updateTrackers(mSelectedColor, true);
+                }
+            }
+        }
+        if (mListener != null) {
+            mListener.onColorChanged(mSelectedColor);
+        }
+        invalidate();
     }
 
     @Override
@@ -573,7 +643,11 @@ public class ColorPickerView extends View {
                 height = heightAllowed;
             }
         }
-        setMeasuredDimension(width, height);
+        // Scale both panels to reserve a gutter for the presets.
+        final int reduction = Math.min(mPresetGutterWidth,
+                Math.max(0, height - Math.round(128 * mDensity)));
+        setMeasuredDimension(width, height - reduction);
+        updatePanelBounds(width, height - reduction, reduction);
     }
 
     private int chooseWidth(int mode, int size) {
@@ -608,19 +682,45 @@ public class ColorPickerView extends View {
         return height;
     }
 
-    @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-
+    private void updatePanelBounds(int width, int height, int reduction) {
         mDrawingRect = new RectF();
         mDrawingRect.left = mDrawingOffset + getPaddingLeft();
-        mDrawingRect.right = w - mDrawingOffset - getPaddingRight();
+        mDrawingRect.right = width - mDrawingOffset - getPaddingRight();
         mDrawingRect.top = mDrawingOffset + getPaddingTop();
-        mDrawingRect.bottom = h - mDrawingOffset - getPaddingBottom();
+        mDrawingRect.bottom = height - mDrawingOffset - getPaddingBottom();
 
+        final float alphaSpace = mShowAlphaPanel ? PANEL_SPACING + ALPHA_PANEL_HEIGHT : 0f;
+        final float squareSide = mDrawingRect.height() - 2 * BORDER_WIDTH_PX - alphaSpace;
+        final float scale = reduction > 0 && squareSide > 0
+                ? squareSide / (squareSide + reduction) : 1f;
+        mDrawingRect.right -= mDrawingRect.width() * (1f - scale);
+
+        final RectF oldSatVal = mSatValRect;
+        final RectF oldHue = mHueRect;
         setUpSatValRect();
-        setUpHueRect();
+        setUpHueRect((HUE_PANEL_WIDTH - 2 * BORDER_WIDTH_PX) * scale + 2 * BORDER_WIDTH_PX);
         setUpAlphaRect();
+        if (!mSatValRect.equals(oldSatVal)) {
+            mValShader = null;
+        }
+        if (!mHueRect.equals(oldHue)) {
+            mHueShader = null;
+        }
+    }
+
+    void setPresetGutterWidth(int width) {
+        if (mPresetGutterWidth != width) {
+            mPresetGutterWidth = width;
+            forceLayout();
+        }
+    }
+
+    RectF getHueBounds() {
+        return mHueRect;
+    }
+
+    RectF getSatValBounds() {
+        return mSatValRect;
     }
 
     private void setUpSatValRect() {
@@ -638,10 +738,10 @@ public class ColorPickerView extends View {
         mSatValRect = new RectF(left, top, right, bottom);
     }
 
-    private void setUpHueRect() {
+    private void setUpHueRect(float huePanelWidth) {
         final RectF dRect = mDrawingRect;
 
-        float left = dRect.right - HUE_PANEL_WIDTH + BORDER_WIDTH_PX;
+        float left = dRect.right - huePanelWidth + BORDER_WIDTH_PX;
         float top = dRect.top + BORDER_WIDTH_PX;
         float bottom = dRect.bottom - BORDER_WIDTH_PX
                 - (mShowAlphaPanel ? (PANEL_SPACING + ALPHA_PANEL_HEIGHT) : 0);
@@ -682,9 +782,7 @@ public class ColorPickerView extends View {
      * @return the current color.
      */
     public int getColor() {
-        return Color.HSVToColor(mAlpha, new float[] {
-                mHue, mSat, mVal
-        });
+        return mSelectedColor;
     }
 
     /**
@@ -704,24 +802,43 @@ public class ColorPickerView extends View {
      *            OnColorChangedListener.
      */
     public void setColor(int color, boolean callback) {
-        int alpha = Color.alpha(color);
-        int red = Color.red(color);
-        int blue = Color.blue(color);
-        int green = Color.green(color);
-        float[] hsv = new float[3];
-
-        Color.RGBToHSV(red, green, blue, hsv);
-        mAlpha = alpha;
-        mHue = hsv[0];
-        mSat = hsv[1];
-        mVal = hsv[2];
+        mSelectedColor = color;
+        updateTrackers(color, false);
+        rememberRequestedColor();
 
         if (callback && mListener != null) {
-            mListener.onColorChanged(Color.HSVToColor(mAlpha, new float[] {
-                    mHue, mSat, mVal
-            }));
+            mListener.onColorChanged(color);
         }
         invalidate();
+    }
+
+    public void setSmootherPulseColors(boolean enabled) {
+        mSmootherPulseColors = enabled;
+        mPulseColorSnap.reset();
+        rememberRequestedColor();
+    }
+
+    public void selectColor(int color) {
+        mPulseColorSnap.reset();
+        setColor(mSmootherPulseColors ? mPulseColorSnap.snap(color) : color, true);
+    }
+
+    void selectPreset(int color, int hue) {
+        selectColor(color);
+        mHue = hue;
+        rememberRequestedColor();
+    }
+
+    private void updateTrackers(int color, boolean keepHueNearTouch) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        mAlpha = Color.alpha(color);
+        if (!keepHueNearTouch || hsv[1] != 0f) {
+            // The hue bar has red at both ends.
+            mHue = keepHueNearTouch && hsv[0] == 0f && mHue > 180f ? 360f : hsv[0];
+        }
+        mSat = hsv[1];
+        mVal = hsv[2];
     }
 
     /**

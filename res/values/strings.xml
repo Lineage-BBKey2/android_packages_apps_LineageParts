@@ -43,6 +43,15 @@
     <!-- Notification light dialogs -->
     <string name="edit_light_settings">Edit light settings</string>
     <string name="pulse_speed_title">Pulse length and speed</string>
+    <string name="smoother_pulse_colors">Restrict to colors with smoother pulsing</string>
+    <string name="smoothest_pulsing_colors">Smoothest pulsing colors</string>
+    <string name="pulse_color_white">White</string>
+    <string name="pulse_color_red">Red</string>
+    <string name="pulse_color_yellow">Yellow</string>
+    <string name="pulse_color_green">Green</string>
+    <string name="pulse_color_cyan">Cyan</string>
+    <string name="pulse_color_blue">Blue</string>
+    <string name="pulse_color_magenta">Magenta</string>
     <string name="default_time">Normal</string>
     <string name="custom_time">Custom</string>
     <string name="dialog_delete_title">Delete</string>

@@ -27,4 +27,7 @@
              (true for some tablets) -->
     <integer name="config_volumeRockerVsDisplayOrientation">1</integer>
 
+    <!-- The device can increase hardware fade resolution for simpler RGB colors. -->
+    <bool name="config_showSmootherPulseColors">false</bool>
+
 </resources>

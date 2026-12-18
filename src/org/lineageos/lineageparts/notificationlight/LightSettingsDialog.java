@@ -11,6 +11,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.TypedArray;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Bundle;
@@ -25,9 +27,11 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.OnFocusChangeListener;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
@@ -35,6 +39,7 @@ import android.widget.SpinnerAdapter;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.preference.PreferenceManager;
 
 import org.lineageos.internal.notification.LedValues;
 import org.lineageos.internal.notification.LightsCapabilities;
@@ -48,12 +53,17 @@ public class LightSettingsDialog extends AlertDialog implements
         ColorPickerView.OnColorChangedListener, TextWatcher, OnFocusChangeListener {
 
     private final static String STATE_KEY_COLOR = "LightSettingsDialog:color";
+    private static final String STATE_KEY_HEX_DRAFT = "LightSettingsDialog:hexDraft";
+    private static final String PREF_SMOOTHER_PULSE_COLORS = "smoother_pulse_colors";
     // Minimum delay between LED notification updates
     private final static long LED_UPDATE_DELAY_MS = 250;
 
     private ColorPickerView mColorPicker;
 
     private EditText mHexColorInput;
+    private boolean mUpdatingHex;
+    private boolean mHexPending;
+    private boolean mSmootherPulseColors;
     private ColorPanelView mNewColor;
     private PulseSpeedAdapter mPulseSpeedAdapterOn;
     private PulseSpeedAdapter mPulseSpeedAdapterOff;
@@ -127,6 +137,14 @@ public class LightSettingsDialog extends AlertDialog implements
         mColorPicker.setColor(color, true);
 
         mHexColorInput.setOnFocusChangeListener(this);
+        mHexColorInput.addTextChangedListener(this);
+        mHexColorInput.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_DONE) {
+                return false;
+            }
+            commitHexColor();
+            return false;
+        });
 
         if (onOffType == OnOffType.TOGGLE) {
             View speedSettingsGroup = layout.findViewById(R.id.speed_title_view);
@@ -174,11 +192,14 @@ public class LightSettingsDialog extends AlertDialog implements
 
         if (!LightsCapabilities.supports(
                 mContext, LightsCapabilities.LIGHTS_RGB_NOTIFICATION_LED)) {
-            mColorPicker.setVisibility(View.GONE);
+            layout.findViewById(R.id.color_picker_layout).setVisibility(View.GONE);
             LinearLayout colorPanel = layout.findViewById(R.id.color_panel_view);
             colorPanel.setVisibility(View.GONE);
             View lightsDialogDivider = layout.findViewById(R.id.lights_dialog_divider);
             lightsDialogDivider.setVisibility(View.GONE);
+        } else if (onOffType != OnOffType.TOGGLE
+                && mContext.getResources().getBoolean(R.bool.config_showSmootherPulseColors)) {
+            setUpSmootherPulseColors(layout);
         }
 
         mLedBrightness = brightness;
@@ -186,6 +207,41 @@ public class LightSettingsDialog extends AlertDialog implements
 
         mReadyForLed = true;
         updateLed();
+    }
+
+    private void setUpSmootherPulseColors(View layout) {
+        final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(mContext);
+        final PulseColorPickerLayout pickerLayout = layout.findViewById(R.id.color_picker_layout);
+        final ViewGroup.MarginLayoutParams pickerParams =
+                (ViewGroup.MarginLayoutParams) pickerLayout.getLayoutParams();
+        final int pickerInset = layout.getPaddingStart() + pickerParams.getMarginStart();
+        final TypedArray titleStyle = getContext().obtainStyledAttributes(
+                new int[] {androidx.appcompat.R.attr.dialogPreferredPadding});
+        final int titleInset = titleStyle.getDimensionPixelSize(0, pickerInset);
+        titleStyle.recycle();
+        final int leadingInset = Math.max(0, titleInset - pickerInset);
+        pickerLayout.showPresets(mNewColor, leadingInset);
+        layout.findViewById(R.id.color_panel_view).setPaddingRelative(leadingInset, 0, 0, 0);
+        layout.findViewById(R.id.speed_title_view).setPaddingRelative(leadingInset, 0, 0, 0);
+        final LinearLayout.LayoutParams hexParams =
+                (LinearLayout.LayoutParams) mHexColorInput.getLayoutParams();
+        hexParams.weight = 1f;
+        mHexColorInput.setLayoutParams(hexParams);
+        final CheckBox checkbox = layout.findViewById(R.id.smoother_pulse_colors);
+        checkbox.setVisibility(View.VISIBLE);
+        mSmootherPulseColors = prefs.getBoolean(PREF_SMOOTHER_PULSE_COLORS, false);
+        checkbox.setChecked(mSmootherPulseColors);
+        mColorPicker.setSmootherPulseColors(mSmootherPulseColors);
+        checkbox.setOnCheckedChangeListener((button, enabled) -> {
+            mSmootherPulseColors = enabled;
+            mColorPicker.setSmootherPulseColors(enabled);
+            if (mHexPending) {
+                commitHexColor();
+            } else if (enabled) {
+                mColorPicker.selectColor(mColorPicker.getColor());
+            }
+            prefs.edit().putBoolean(PREF_SMOOTHER_PULSE_COLORS, enabled).apply();
+        });
     }
 
     private final AdapterView.OnItemSelectedListener mPulseSelectionListener =
@@ -207,6 +263,9 @@ public class LightSettingsDialog extends AlertDialog implements
     public Bundle onSaveInstanceState() {
         Bundle state = super.onSaveInstanceState();
         state.putInt(STATE_KEY_COLOR, getColor());
+        if (mHexPending) {
+            state.putString(STATE_KEY_HEX_DRAFT, mHexColorInput.getText().toString());
+        }
         return state;
     }
 
@@ -214,6 +273,14 @@ public class LightSettingsDialog extends AlertDialog implements
     public void onRestoreInstanceState(Bundle state) {
         super.onRestoreInstanceState(state);
         mColorPicker.setColor(state.getInt(STATE_KEY_COLOR), true);
+        final String draft = state.getString(STATE_KEY_HEX_DRAFT);
+        if (draft != null) {
+            mUpdatingHex = true;
+            mHexColorInput.setText(draft);
+            mHexColorInput.setSelection(mHexColorInput.length());
+            mUpdatingHex = false;
+            mHexPending = true;
+        }
     }
 
     public void onPause() {
@@ -226,14 +293,31 @@ public class LightSettingsDialog extends AlertDialog implements
 
     @Override
     public void onColorChanged(int color) {
+        displayColor(color);
+        updateLed();
+    }
+
+    @Override
+    public void onHueDragPreview(int color) {
+        displayColor(color);
+    }
+
+    private void displayColor(int color) {
         final boolean hasAlpha = mColorPicker.isAlphaSliderVisible();
         final String format = hasAlpha ? "%08x" : "%06x";
         final int mask = hasAlpha ? 0xFFFFFFFF : 0x00FFFFFF;
+        final String hex = String.format(Locale.US, format, color & mask);
 
         mNewColor.setColor(color);
-        mHexColorInput.setText(String.format(Locale.US, format, color & mask));
-
-        updateLed();
+        if (!hex.equalsIgnoreCase(mHexColorInput.getText().toString())) {
+            mUpdatingHex = true;
+            mHexColorInput.setText(hex);
+            if (mHexColorInput.hasFocus()) {
+                mHexColorInput.setSelection(hex.length());
+            }
+            mUpdatingHex = false;
+        }
+        mHexPending = false;
     }
 
     public void setAlphaSliderVisible(boolean visible) {
@@ -247,7 +331,7 @@ public class LightSettingsDialog extends AlertDialog implements
     }
 
     public void setColor(int color) {
-        mColorPicker.setColor(color, true);
+        mColorPicker.selectColor(color);
     }
 
     @SuppressWarnings("unchecked")
@@ -449,31 +533,42 @@ public class LightSettingsDialog extends AlertDialog implements
 
     @Override
     public void afterTextChanged(Editable s) {
-        String hexColor = mHexColorInput.getText().toString();
-        if (!hexColor.isEmpty()) {
-            try {
-                int color = Color.parseColor('#' + hexColor);
-                if (!mColorPicker.isAlphaSliderVisible()) {
-                    color |= 0xFF000000; // set opaque
-                }
-                mColorPicker.setColor(color);
-                mNewColor.setColor(color);
-                updateLed();
-            } catch (IllegalArgumentException ex) {
-                // Number format is incorrect, ignore
-            }
+        if (mUpdatingHex) {
+            return;
+        }
+        final Integer color = readHexColor();
+        mHexPending = color == null;
+        if (color != null) {
+            mColorPicker.selectColor(color);
+        }
+    }
+
+    private Integer readHexColor() {
+        final String hex = mHexColorInput.getText().toString();
+        if (hex.length() != (mColorPicker.isAlphaSliderVisible() ? 8 : 6)) {
+            return null;
+        }
+        try {
+            return Color.parseColor("#" + hex);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    void commitHexColor() {
+        if (mHexPending) {
+            final Integer color = readHexColor();
+            mColorPicker.selectColor(color != null ? color : mColorPicker.getColor());
         }
     }
 
     @Override
     public void onFocusChange(View v, boolean hasFocus) {
         if (!hasFocus) {
-            mHexColorInput.removeTextChangedListener(this);
+            commitHexColor();
             InputMethodManager inputMethodManager =
                     mContext.getSystemService(InputMethodManager.class);
             inputMethodManager.hideSoftInputFromWindow(v.getWindowToken(), 0);
-        } else {
-            mHexColorInput.addTextChangedListener(this);
         }
     }
 }
